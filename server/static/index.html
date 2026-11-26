@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rustic-browser</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+  </style>
+</head>
+<body class="bg-gray-50 text-gray-900 font-sans min-h-screen flex flex-col" x-data="app()" x-init="init()" x-cloak>
+
+  <!-- Top Navigation & Breadcrumbs -->
+  <header class="bg-slate-900 text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between flex-wrap gap-4">
+      <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2 cursor-pointer" @click="goHosts()">
+          <span class="text-2xl">📦</span>
+          <span class="font-bold text-lg tracking-tight text-orange-400 hover:text-orange-300">rustic-browser</span>
+        </div>
+        
+        <!-- Breadcrumbs -->
+        <nav class="flex items-center text-sm font-medium text-slate-300 space-x-1.5 ml-4 pl-4 border-l border-slate-700">
+          <button @click="goHosts()" class="hover:text-white transition-colors" :class="{'text-orange-400 font-semibold': view === 'hosts'}">
+            Hosts
+          </button>
+          
+          <template x-if="view !== 'hosts' && selectedHost">
+            <div class="flex items-center space-x-1.5">
+              <span class="text-slate-500">/</span>
+              <button @click="goSnapshots()" class="hover:text-white transition-colors" :class="{'text-orange-400 font-semibold': view === 'snapshots'}" x-text="selectedHost"></button>
+            </div>
+          </template>
+
+          <template x-if="view === 'files'">
+            <div class="flex items-center space-x-1.5">
+              <span class="text-slate-500">/</span>
+              <span class="font-mono text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded" x-text="currentSnapshotId ? currentSnapshotId.slice(0, 8) : ''"></span>
+              
+              <!-- Path segments -->
+              <button @click="navigateTo('/')" class="hover:text-white transition-colors" :class="{'text-orange-400 font-semibold': currentPath === '/' || currentPath === ''}">root</button>
+              <template x-for="(seg, idx) in pathSegments()" :key="idx">
+                <div class="flex items-center space-x-1.5">
+                  <span class="text-slate-500">/</span>
+                  <button @click="navigateTo(pathUpTo(idx))" class="hover:text-white transition-colors" :class="{'text-orange-400 font-semibold': idx === pathSegments().length - 1}" x-text="seg"></button>
+                </div>
+              </template>
+            </div>
+          </template>
+        </nav>
+      </div>
+
+      <div class="flex items-center gap-3 text-xs text-slate-400">
+        <template x-if="repoConfig">
+          <div class="hidden md:flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-full border border-slate-700">
+            <span class="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span>Repo ID: <span class="font-mono text-slate-300" x-text="repoConfig.id ? repoConfig.id.slice(0,8) : 'connected'"></span></span>
+          </div>
+        </template>
+        <span x-show="loading" class="animate-pulse text-orange-400 font-medium">Loading...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+
+    <!-- Error Banner -->
+    <div x-show="errorMsg" class="mb-6 p-4 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm flex items-start justify-between">
+      <div class="flex items-center gap-2">
+        <span>⚠️</span>
+        <span x-text="errorMsg"></span>
+      </div>
+      <button @click="errorMsg = ''" class="text-red-500 hover:text-red-700 font-bold">&times;</button>
+    </div>
+
+    <!-- VIEW 1: HOSTS -->
+    <section x-show="view === 'hosts'" class="space-y-6">
+      <div class="flex items-center justify-between">
+        <div>
+          <h1 class="text-2xl font-bold text-gray-900">Backup Hosts</h1>
+          <p class="text-sm text-gray-500 mt-1">Select a host to browse its backup snapshots</p>
+        </div>
+        <button @click="loadHosts()" class="px-3 py-1.5 text-xs font-medium rounded-md bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 shadow-sm flex items-center gap-1.5">
+          <span>🔄</span> Refresh
+        </button>
+      </div>
+
+      <div x-show="!loading && hosts.length === 0" class="text-center py-12 bg-white rounded-xl border border-dashed border-gray-300">
+        <span class="text-4xl">📭</span>
+        <h3 class="mt-2 text-sm font-semibold text-gray-900">No hosts found</h3>
+        <p class="mt-1 text-sm text-gray-500">The repository does not contain any snapshots yet.</p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        <template x-for="host in hosts" :key="host">
+          <div @click="selectHost(host)"
+               class="group relative bg-white border border-gray-200 hover:border-orange-500 hover:shadow-md transition-all rounded-xl p-5 cursor-pointer flex flex-col justify-between">
+            <div class="flex items-start justify-between">
+              <div class="w-10 h-10 rounded-lg bg-orange-50 text-orange-600 flex items-center justify-center text-xl group-hover:scale-110 transition-transform">
+                🖥️
+              </div>
+              <span class="text-xs font-semibold text-orange-600 group-hover:translate-x-0.5 transition-transform">Browse &rarr;</span>
+            </div>
+            <div class="mt-4">
+              <h2 class="font-semibold text-gray-900 text-base truncate group-hover:text-orange-600 transition-colors" x-text="host"></h2>
+              <p class="text-xs text-gray-500 mt-0.5">Click to view snapshots</p>
+            </div>
+          </div>
+        </template>
+      </div>
+    </section>
+
+    <!-- VIEW 2: SNAPSHOTS -->
+    <section x-show="view === 'snapshots'" class="space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2">
+            <button @click="goHosts()" class="text-gray-400 hover:text-gray-600 transition-colors text-sm">&larr; Hosts</button>
+            <h1 class="text-2xl font-bold text-gray-900">Snapshots: <span class="text-orange-600" x-text="selectedHost"></span></h1>
+          </div>
+          <p class="text-sm text-gray-500 mt-1" x-text="`${snapshotTotal} snapshot(s) found for this host`"></p>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <input type="text" x-model="snapshotFilter" @input.debounce.300ms="snapshotPage = 1; loadSnapshots()" placeholder="Filter label, tag, path..."
+                 class="px-3 py-1.5 text-xs bg-white border border-gray-300 rounded-md shadow-sm focus:ring-1 focus:ring-orange-500 focus:outline-none w-48 sm:w-64" />
+          <button @click="loadSnapshots()" class="px-3 py-1.5 text-xs font-medium rounded-md bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 shadow-sm flex items-center gap-1">
+            <span>🔄</span> Refresh
+          </button>
+        </div>
+      </div>
+
+      <!-- Snapshots Table -->
+      <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-gray-200 text-xs">
+            <thead class="bg-gray-50 text-gray-600 uppercase font-semibold tracking-wider">
+              <tr>
+                <th @click="toggleSnapshotSort('id')" class="px-4 py-3 text-left cursor-pointer hover:bg-gray-100 select-none">
+                  ID <span x-text="snapshotSortKey === 'id' ? (snapshotSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th @click="toggleSnapshotSort('time')" class="px-4 py-3 text-left cursor-pointer hover:bg-gray-100 select-none">
+                  Date / Time <span x-text="snapshotSortKey === 'time' ? (snapshotSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th @click="toggleSnapshotSort('label')" class="px-4 py-3 text-left cursor-pointer hover:bg-gray-100 select-none">
+                  Label <span x-text="snapshotSortKey === 'label' ? (snapshotSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th class="px-4 py-3 text-left">Tags</th>
+                <th class="px-4 py-3 text-left">Paths</th>
+                <th @click="toggleSnapshotSort('files')" class="px-4 py-3 text-right cursor-pointer hover:bg-gray-100 select-none">
+                  Files <span x-text="snapshotSortKey === 'files' ? (snapshotSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th @click="toggleSnapshotSort('dirs')" class="px-4 py-3 text-right cursor-pointer hover:bg-gray-100 select-none">
+                  Dirs <span x-text="snapshotSortKey === 'dirs' ? (snapshotSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th @click="toggleSnapshotSort('size')" class="px-4 py-3 text-right cursor-pointer hover:bg-gray-100 select-none">
+                  Total Size <span x-text="snapshotSortKey === 'size' ? (snapshotSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th class="px-4 py-3 text-center">Action</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 bg-white">
+              <template x-for="sn in paginatedSnapshots()" :key="sn.id">
+                <tr class="hover:bg-orange-50/60 transition-colors cursor-pointer group" @click="selectSnapshot(sn)">
+                  <td class="px-4 py-3 font-mono font-medium text-orange-600 whitespace-nowrap" x-text="sn.id.slice(0, 8)"></td>
+                  <td class="px-4 py-3 whitespace-nowrap text-gray-700" x-text="formatDate(sn.time)"></td>
+                  <td class="px-4 py-3 whitespace-nowrap text-gray-800 font-medium" x-text="sn.label || '—'"></td>
+                  <td class="px-4 py-3">
+                    <div class="flex flex-wrap gap-1">
+                      <template x-for="t in (sn.tags || [])" :key="t">
+                        <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-700 border border-gray-200" x-text="t"></span>
+                      </template>
+                      <span x-show="!sn.tags || sn.tags.length === 0" class="text-gray-400">—</span>
+                    </div>
+                  </td>
+                  <td class="px-4 py-3 max-w-xs truncate text-gray-600" :title="(sn.paths || []).join('\n')" x-text="(sn.paths || []).join(', ')"></td>
+                  <td class="px-4 py-3 text-right text-gray-700 tabular-nums" x-text="sn.summary?.total_files_processed != null ? sn.summary.total_files_processed.toLocaleString() : '?'"></td>
+                  <td class="px-4 py-3 text-right text-gray-700 tabular-nums" x-text="sn.summary?.total_dirs_processed != null ? sn.summary.total_dirs_processed.toLocaleString() : '?'"></td>
+                  <td class="px-4 py-3 text-right font-medium text-gray-900 whitespace-nowrap tabular-nums" x-text="fmtSize(sn.summary?.total_bytes_processed)"></td>
+                  <td class="px-4 py-3 text-center whitespace-nowrap">
+                    <button class="px-2.5 py-1 text-xs font-semibold rounded bg-orange-100 text-orange-700 group-hover:bg-orange-600 group-hover:text-white transition-colors">
+                      Browse
+                    </button>
+                  </td>
+                </tr>
+              </template>
+              <tr x-show="!loading && paginatedSnapshots().length === 0">
+                <td colspan="9" class="px-4 py-8 text-center text-gray-500">
+                  No snapshots match the current criteria.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Snapshots Pagination -->
+        <div class="px-4 py-3 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-600">
+          <div class="flex items-center gap-2">
+            <span>Show:</span>
+            <select x-model.number="snapshotPerPage" @change="snapshotPage = 1; loadSnapshots()" class="border border-gray-300 rounded px-2 py-1 bg-white focus:outline-none focus:ring-1 focus:ring-orange-500">
+              <option :value="10">10</option>
+              <option :value="25">25</option>
+              <option :value="50">50</option>
+              <option :value="100">100</option>
+            </select>
+            <span>per page</span>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <span x-text="`Page ${snapshotPage} of ${totalSnapshotPages()} (${snapshotTotal} snapshots)`"></span>
+            <div class="inline-flex rounded-md shadow-sm">
+              <button @click="snapshotPage--; loadSnapshots()" :disabled="snapshotPage <= 1"
+                      class="px-3 py-1 border border-gray-300 rounded-l-md bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                &larr; Prev
+              </button>
+              <button @click="snapshotPage++; loadSnapshots()" :disabled="snapshotPage >= totalSnapshotPages()"
+                      class="px-3 py-1 border-t border-b border-r border-gray-300 rounded-r-md bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                Next &rarr;
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 3: FILES IN SNAPSHOT -->
+    <section x-show="view === 'files'" class="space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div class="flex items-center gap-2">
+            <button @click="goSnapshots()" class="text-gray-400 hover:text-gray-600 transition-colors text-sm">&larr; Back to Snapshots</button>
+          </div>
+          <h1 class="text-2xl font-bold text-gray-900 mt-1 flex items-center gap-2">
+            <span>Snapshot Files</span>
+            <span class="font-mono text-sm font-normal text-orange-600 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded" x-text="currentSnapshotId ? currentSnapshotId.slice(0,8) : ''"></span>
+          </h1>
+          <p class="text-sm text-gray-500 mt-0.5">
+            Path: <span class="font-mono text-gray-800 font-semibold" x-text="currentPath || '/'"></span>
+          </p>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <input type="text" x-model="fileFilter" @input.debounce.300ms="filePage = 1; loadFiles(currentPath)" placeholder="Filter files..."
+                 class="px-3 py-1.5 text-xs bg-white border border-gray-300 rounded-md shadow-sm focus:ring-1 focus:ring-orange-500 focus:outline-none w-48 sm:w-64" />
+          <button @click="loadFiles(currentPath)" class="px-3 py-1.5 text-xs font-medium rounded-md bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 shadow-sm flex items-center gap-1">
+            <span>🔄</span> Refresh
+          </button>
+        </div>
+      </div>
+
+      <!-- File Browser Table -->
+      <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="min-w-full divide-y divide-gray-200 text-xs">
+            <thead class="bg-gray-50 text-gray-600 uppercase font-semibold tracking-wider">
+              <tr>
+                <th @click="toggleFileSort('name')" class="px-4 py-3 text-left cursor-pointer hover:bg-gray-100 select-none">
+                  Name <span x-text="fileSortKey === 'name' ? (fileSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th @click="toggleFileSort('type')" class="px-4 py-3 text-left cursor-pointer hover:bg-gray-100 select-none">
+                  Type <span x-text="fileSortKey === 'type' ? (fileSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th @click="toggleFileSort('size')" class="px-4 py-3 text-right cursor-pointer hover:bg-gray-100 select-none">
+                  Size <span x-text="fileSortKey === 'size' ? (fileSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th @click="toggleFileSort('mtime')" class="px-4 py-3 text-left cursor-pointer hover:bg-gray-100 select-none">
+                  Modified Time <span x-text="fileSortKey === 'mtime' ? (fileSortDir === 'asc' ? '▲' : '▼') : ''"></span>
+                </th>
+                <th class="px-4 py-3 text-left">Mode</th>
+                <th class="px-4 py-3 text-left">User / Group</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100 bg-white">
+              <!-- ".." Parent Directory Row when not at root -->
+              <tr x-show="currentPath !== '/' && currentPath !== ''" @click="navigateUp()" class="hover:bg-slate-50 cursor-pointer text-gray-600">
+                <td class="px-4 py-2.5 font-semibold text-slate-800 flex items-center gap-2">
+                  <span class="text-base">📁</span>
+                  <span>..</span>
+                </td>
+                <td class="px-4 py-2.5 text-gray-400">parent dir</td>
+                <td class="px-4 py-2.5 text-right text-gray-400">—</td>
+                <td class="px-4 py-2.5 text-gray-400">—</td>
+                <td class="px-4 py-2.5 text-gray-400">—</td>
+                <td class="px-4 py-2.5 text-gray-400">—</td>
+              </tr>
+
+              <template x-for="entry in paginatedFiles()" :key="entry.path">
+                <tr class="hover:bg-orange-50/50 transition-colors"
+                    :class="{'cursor-pointer font-medium': isDir(entry)}"
+                    @click="isDir(entry) ? navigateInto(entry) : null">
+                  <td class="px-4 py-2.5 whitespace-nowrap">
+                    <div class="flex items-center gap-2">
+                      <span class="text-base" x-text="entryIcon(entry)"></span>
+                      <span :class="{'text-orange-700 hover:underline': isDir(entry), 'text-gray-900': !isDir(entry)}"
+                            x-text="entryName(entry)"></span>
+                      <a x-show="!isDir(entry) && entryTypeName(entry) === 'file'" :href="downloadUrl(entry)" @click.stop
+                         class="ml-2 text-orange-600 hover:text-orange-800" title="Download file">Download</a>
+                      <template x-if="entry.node_type?.symlink">
+                        <span class="text-gray-400 text-[11px]" x-text="`&rarr; ${entry.node_type.symlink.linktarget || ''}`"></span>
+                      </template>
+                    </div>
+                  </td>
+                  <td class="px-4 py-2.5 whitespace-nowrap text-gray-500 capitalize" x-text="entryTypeName(entry)"></td>
+                  <td class="px-4 py-2.5 whitespace-nowrap text-right tabular-nums font-mono text-gray-700" x-text="isDir(entry) ? '—' : fmtSize(entry.meta?.size)"></td>
+                  <td class="px-4 py-2.5 whitespace-nowrap text-gray-600" x-text="formatDate(entry.meta?.mtime)"></td>
+                  <td class="px-4 py-2.5 whitespace-nowrap font-mono text-[11px] text-gray-500" x-text="fmtMode(entry.meta?.mode)"></td>
+                  <td class="px-4 py-2.5 whitespace-nowrap text-gray-600" x-text="formatUserGroup(entry.meta)"></td>
+                </tr>
+              </template>
+
+              <tr x-show="!loading && paginatedFiles().length === 0">
+                <td colspan="6" class="px-4 py-8 text-center text-gray-500">
+                  <span x-text="fileFilter ? 'No matching entries.' : 'Directory is empty.'"></span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Files Pagination -->
+        <div class="px-4 py-3 bg-gray-50 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-600">
+          <div class="flex items-center gap-2">
+            <span>Show:</span>
+            <select x-model.number="filePerPage" @change="filePage = 1; loadFiles(currentPath)" class="border border-gray-300 rounded px-2 py-1 bg-white focus:outline-none focus:ring-1 focus:ring-orange-500">
+              <option :value="25">25</option>
+              <option :value="50">50</option>
+              <option :value="100">100</option>
+              <option :value="250">250</option>
+            </select>
+            <span>per page</span>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <span x-text="`Page ${filePage} of ${totalFilePages()} (${fileTotal} items)`"></span>
+            <div class="inline-flex rounded-md shadow-sm">
+              <button @click="filePage--; loadFiles(currentPath)" :disabled="filePage <= 1"
+                      class="px-3 py-1 border border-gray-300 rounded-l-md bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                &larr; Prev
+              </button>
+              <button @click="filePage++; loadFiles(currentPath)" :disabled="filePage >= totalFilePages()"
+                      class="px-3 py-1 border-t border-b border-r border-gray-300 rounded-r-md bg-white hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                Next &rarr;
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="bg-white border-t border-gray-200 mt-auto py-4 text-center text-xs text-gray-500">
+    rustic-browser &bull; backed by rustic-rs
+  </footer>
+
+  <script>
+    function app() {
+      return {
+        view: 'hosts', // 'hosts' | 'snapshots' | 'files'
+        loading: false,
+        errorMsg: '',
+        repoConfig: null,
+
+        // Hosts
+        hosts: [],
+        selectedHost: null,
+
+        // Snapshots
+        snapshots: [],
+        snapshotTotal: 0,
+        snapshotFilter: '',
+        snapshotSortKey: 'time',
+        snapshotSortDir: 'desc',
+        snapshotPage: 1,
+        snapshotPerPage: 25,
+
+        // Files
+        currentSnapshotId: null,
+        currentPath: '/',
+        files: [],
+        fileTotal: 0,
+        fileFilter: '',
+        fileSortKey: 'name',
+        fileSortDir: 'asc',
+        filePage: 1,
+        filePerPage: 50,
+
+        async init() {
+          await Promise.all([this.loadHosts(), this.loadRepoInfo()]);
+        },
+
+        async loadRepoInfo() {
+          try {
+            const res = await fetch('/api/repoinfo');
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.error || `HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            this.repoConfig = data.config;
+          } catch (e) {
+            this.errorMsg = 'Failed to load repository info: ' + e.message;
+          }
+        },
+
+        async loadHosts() {
+          this.loading = true;
+          this.errorMsg = '';
+          try {
+            const res = await fetch('/api/hosts');
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.error || `HTTP ${res.status}`);
+            }
+            this.hosts = await res.json();
+          } catch (e) {
+            this.errorMsg = 'Failed to load hosts: ' + e.message;
+          } finally {
+            this.loading = false;
+          }
+        },
+
+        async selectHost(host) {
+          this.selectedHost = host;
+          this.view = 'snapshots';
+          this.snapshotPage = 1;
+          this.snapshotFilter = '';
+          this.snapshots = [];
+          this.snapshotTotal = 0;
+          this.loadSnapshots();
+        },
+
+        async loadSnapshots() {
+          if (!this.selectedHost) return;
+          this.loading = true;
+          this.errorMsg = '';
+          this.snapshots = [];
+          this.snapshotTotal = 0;
+          try {
+            const params = new URLSearchParams({
+              host: this.selectedHost,
+              q: this.snapshotFilter,
+              sort: this.snapshotSortKey,
+              order: this.snapshotSortDir,
+              limit: this.snapshotPerPage,
+              offset: (this.snapshotPage - 1) * this.snapshotPerPage,
+            });
+            const res = await fetch(`/api/snapshots?${params}`);
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.error || `HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            this.snapshots = data.items || [];
+            this.snapshotTotal = data.total || 0;
+          } catch (e) {
+            this.errorMsg = 'Failed to load snapshots: ' + e.message;
+          } finally {
+            this.loading = false;
+          }
+        },
+
+        selectSnapshot(sn) {
+          this.currentSnapshotId = sn.id;
+          this.currentPath = '/';
+          this.filePage = 1;
+          this.fileFilter = '';
+          this.view = 'files';
+          this.loadFiles('/');
+        },
+
+        async loadFiles(path) {
+          this.loading = true;
+          this.errorMsg = '';
+          if (path !== this.currentPath) this.filePage = 1;
+          this.currentPath = path;
+          this.files = [];
+          this.fileTotal = 0;
+          try {
+            const params = new URLSearchParams({
+              path,
+              q: this.fileFilter,
+              sort: this.fileSortKey,
+              order: this.fileSortDir,
+              limit: this.filePerPage,
+              offset: (this.filePage - 1) * this.filePerPage,
+            });
+            const res = await fetch(`/api/ls/${this.currentSnapshotId}?${params}`);
+            if (!res.ok) {
+              const err = await res.json().catch(() => ({}));
+              throw new Error(err.error || `HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            this.files = data.items || [];
+            this.fileTotal = data.total || 0;
+          } catch (e) {
+            this.errorMsg = 'Failed to list directory: ' + e.message;
+          } finally {
+            this.loading = false;
+          }
+        },
+
+        goHosts() {
+          this.view = 'hosts';
+        },
+
+        goSnapshots() {
+          this.view = 'snapshots';
+        },
+
+        // Breadcrumb helpers
+        pathSegments() {
+          if (!this.currentPath || this.currentPath === '/') return [];
+          return this.currentPath.split('/').filter(Boolean);
+        },
+
+        pathUpTo(idx) {
+          const segs = this.pathSegments().slice(0, idx + 1);
+          return '/' + segs.join('/');
+        },
+
+        navigateTo(path) {
+          this.loadFiles(path || '/');
+        },
+
+        navigateInto(entry) {
+          const name = this.entryName(entry);
+          let newPath;
+          if (this.currentPath === '/' || this.currentPath === '') {
+            newPath = '/' + name;
+          } else {
+            newPath = this.currentPath.replace(/\/$/, '') + '/' + name;
+          }
+          this.loadFiles(newPath);
+        },
+
+        navigateUp() {
+          const segs = this.pathSegments();
+          if (segs.length <= 1) {
+            this.loadFiles('/');
+          } else {
+            segs.pop();
+            this.loadFiles('/' + segs.join('/'));
+          }
+        },
+
+        // Snapshots filtering & sorting
+        filteredSnapshots() {
+          return this.snapshots;
+        },
+
+        sortedSnapshots() {
+          return this.snapshots;
+        },
+
+        paginatedSnapshots() {
+          return this.snapshots;
+        },
+
+        totalSnapshotPages() {
+          return Math.max(1, Math.ceil(this.snapshotTotal / this.snapshotPerPage));
+        },
+
+        toggleSnapshotSort(key) {
+          if (this.snapshotSortKey === key) {
+            this.snapshotSortDir = this.snapshotSortDir === 'asc' ? 'desc' : 'asc';
+          } else {
+            this.snapshotSortKey = key;
+            this.snapshotSortDir = key === 'time' ? 'desc' : 'asc';
+          }
+          this.snapshotPage = 1;
+          this.loadSnapshots();
+        },
+
+        // Files filtering & sorting
+        filteredFiles() {
+          return this.files;
+        },
+
+        sortedFiles() {
+          return this.files;
+        },
+
+        paginatedFiles() {
+          return this.files;
+        },
+
+        totalFilePages() {
+          return Math.max(1, Math.ceil(this.fileTotal / this.filePerPage));
+        },
+
+        toggleFileSort(key) {
+          if (this.fileSortKey === key) {
+            this.fileSortDir = this.fileSortDir === 'asc' ? 'desc' : 'asc';
+          } else {
+            this.fileSortKey = key;
+            this.fileSortDir = 'asc';
+          }
+          this.filePage = 1;
+          this.loadFiles(this.currentPath);
+        },
+
+        downloadUrl(entry) {
+          return `/api/snapshots/${encodeURIComponent(this.currentSnapshotId)}/file?path=${encodeURIComponent(entry.path)}`;
+        },
+
+        // Node / Type helpers
+        isDir(entry) {
+          if (!entry) return false;
+          const t = entry.node_type || entry.type;
+          return t === 'dir' || t?.dir !== undefined || entry.Dir !== undefined;
+        },
+
+        entryTypeName(entry) {
+          if (!entry) return 'unknown';
+          const t = entry.node_type || entry.type;
+          if (typeof t === 'string') return t;
+          if (typeof t === 'object' && t !== null) {
+            return Object.keys(t)[0] || 'file';
+          }
+          return 'file';
+        },
+
+        entryIcon(entry) {
+          if (this.isDir(entry)) return '📁';
+          const t = this.entryTypeName(entry);
+          if (t === 'symlink') return '🔗';
+          if (t === 'dev' || t === 'chardev') return '⚙️';
+          if (t === 'socket' || t === 'fifo') return '🔌';
+          return '📄';
+        },
+
+        entryName(entry) {
+          if (!entry || !entry.path) return '';
+          const p = String(entry.path).replace(/\/$/, '');
+          return p.substring(p.lastIndexOf('/') + 1) || p;
+        },
+
+        // Formatting helpers
+        fmtSize(bytes) {
+          if (bytes == null || isNaN(bytes)) return '—';
+          if (bytes < 1024) return bytes + ' B';
+          if (bytes < 1024 ** 2) return (bytes / 1024).toFixed(1) + ' KB';
+          if (bytes < 1024 ** 3) return (bytes / (1024 ** 2)).toFixed(1) + ' MB';
+          return (bytes / (1024 ** 3)).toFixed(2) + ' GB';
+        },
+
+        formatDate(isoString) {
+          if (!isoString) return '—';
+          try {
+            const d = new Date(isoString);
+            if (isNaN(d.getTime())) {
+              return String(isoString).slice(0, 19).replace('T', ' ');
+            }
+            return d.toLocaleString(undefined, {
+              year: 'numeric', month: 'short', day: 'numeric',
+              hour: '2-digit', minute: '2-digit', second: '2-digit'
+            });
+          } catch (_) {
+            return String(isoString);
+          }
+        },
+
+        fmtMode(mode) {
+          if (mode == null) return '—';
+          return '0' + ((mode >>> 0) & 0o7777).toString(8).padStart(4, '0');
+        },
+
+        formatUserGroup(meta) {
+          if (!meta) return '—';
+          const u = meta.user || (meta.uid != null ? meta.uid : '');
+          const g = meta.group || (meta.gid != null ? meta.gid : '');
+          if (!u && !g) return '—';
+          return `${u}:${g}`;
+        }
+      };
+    }
+  </script>
+</body>
+</html>
