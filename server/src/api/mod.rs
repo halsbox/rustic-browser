@@ -8,6 +8,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+use crate::AppState;
 
 /// Unified error type for all API handlers.
 /// Any `Into<anyhow::Error>` can be converted automatically,
@@ -35,3 +39,16 @@ impl ApiError {
 
 /// Convenience alias used by every handler.
 pub type ApiResult<T> = Result<Json<T>, ApiError>;
+
+pub async fn run_repo<T, F>(repo: Arc<Mutex<AppState>>, operation: F) -> anyhow::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut AppState) -> anyhow::Result<T> + Send + 'static,
+{
+    let result = tokio::task::spawn_blocking(move || {
+        let mut repo = repo.blocking_lock();
+        operation(&mut repo)
+    })
+    .await??;
+    Ok(result)
+}

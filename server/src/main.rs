@@ -18,11 +18,7 @@ pub use repo::AppState;
 )]
 pub struct Cli {
     /// Address to listen on
-    #[arg(
-        long,
-        default_value = "127.0.0.1:8080",
-        env = "RUSTIC_BROWSER_ADDRESS"
-    )]
+    #[arg(long, default_value = "127.0.0.1:8080", env = "RUSTIC_BROWSER_ADDRESS")]
     pub address: SocketAddr,
 
     /// Path to the rustic repository
@@ -63,12 +59,14 @@ pub struct Cli {
     pub static_dir: String,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "rustic_browser_server=info,tower_http=info".parse().unwrap()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "rustic_browser_server=info,tower_http=info"
+                    .parse()
+                    .unwrap()
+            }),
         )
         .init();
 
@@ -78,17 +76,26 @@ async fn main() -> anyhow::Result<()> {
     let state: Arc<Mutex<AppState>> = Arc::new(Mutex::new(repo::open_repo(&args)?));
     tracing::info!("Repository opened and indexed successfully");
 
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(serve(args, state))
+}
+
+async fn serve(args: Cli, state: Arc<Mutex<AppState>>) -> anyhow::Result<()> {
     let api_routes = Router::new()
         .route("/api/hosts", get(api::hosts::list_hosts))
         .route("/api/snapshots", get(api::snapshots::list_snapshots))
         .route("/api/snapshots/{id}", get(api::snapshots::get_snapshot))
         .route("/api/ls/{snapshot_id}", get(api::ls::ls_snapshot))
-        .route("/api/snapshots/{snapshot_id}/file", get(api::ls::download_file))
+        .route(
+            "/api/snapshots/{snapshot_id}/file",
+            get(api::ls::download_file),
+        )
         .route("/api/repoinfo", get(api::repoinfo::repo_info))
         .with_state(state);
 
-    let static_service = ServeDir::new(&args.static_dir)
-        .append_index_html_on_directories(true);
+    let static_service = ServeDir::new(&args.static_dir).append_index_html_on_directories(true);
 
     let app = api_routes.fallback_service(static_service);
 

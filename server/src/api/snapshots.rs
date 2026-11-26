@@ -45,60 +45,62 @@ pub async fn list_snapshots(
     State(repo): State<Arc<Mutex<AppState>>>,
     Query(q): Query<SnapshotsQuery>,
 ) -> ApiResult<SnapshotsResponse> {
-    let repo = repo.lock().await;
+    let response = super::run_repo(repo, move |repo| {
+        let mut snapshots = repo.get_matching_snapshots(|sn| {
+            q.host.as_ref().map_or(true, |h| &sn.hostname == h)
+                && q.label.as_ref().map_or(true, |l| &sn.label == l)
+                && q.tag
+                    .as_ref()
+                    .map_or(true, |t| sn.tags.iter().any(|tag| tag == t))
+                && q.q.as_ref().is_none_or(|q| {
+                    let q = q.to_lowercase();
+                    sn.id.to_string().to_lowercase().contains(&q)
+                        || sn.label.to_lowercase().contains(&q)
+                        || sn.tags.iter().any(|tag| tag.to_lowercase().contains(&q))
+                        || sn.paths.iter().any(|path| path.to_lowercase().contains(&q))
+                })
+        })?;
 
-    let mut snapshots = repo.get_matching_snapshots(|sn| {
-        q.host.as_ref().map_or(true, |h| &sn.hostname == h)
-            && q.label.as_ref().map_or(true, |l| &sn.label == l)
-            && q.tag
-                .as_ref()
-                .map_or(true, |t| sn.tags.iter().any(|tag| tag == t))
-            && q.q.as_ref().is_none_or(|q| {
-                let q = q.to_lowercase();
-                sn.id.to_string().to_lowercase().contains(&q)
-                    || sn.label.to_lowercase().contains(&q)
-                    || sn.tags.iter().any(|tag| tag.to_lowercase().contains(&q))
-                    || sn.paths.iter().any(|path| path.to_lowercase().contains(&q))
-            })
-    })?;
+        // Sort
+        match q.sort.as_deref().unwrap_or("time") {
+            "hostname" => snapshots.sort_by(|a, b| a.hostname.cmp(&b.hostname)),
+            "label" => snapshots.sort_by(|a, b| a.label.cmp(&b.label)),
+            "id" => snapshots.sort_by(|a, b| a.id.cmp(&b.id)),
+            "files" => snapshots.sort_by(|a, b| {
+                a.summary
+                    .as_ref()
+                    .map_or(0, |s| s.total_files_processed)
+                    .cmp(&b.summary.as_ref().map_or(0, |s| s.total_files_processed))
+            }),
+            "dirs" => snapshots.sort_by(|a, b| {
+                a.summary
+                    .as_ref()
+                    .map_or(0, |s| s.total_dirs_processed)
+                    .cmp(&b.summary.as_ref().map_or(0, |s| s.total_dirs_processed))
+            }),
+            "size" => snapshots.sort_by(|a, b| {
+                let sa = a.summary.as_ref().map_or(0, |s| s.total_bytes_processed);
+                let sb = b.summary.as_ref().map_or(0, |s| s.total_bytes_processed);
+                sa.cmp(&sb)
+            }),
+            // default: time
+            _ => snapshots.sort_by(|a, b| a.time.cmp(&b.time)),
+        }
 
-    // Sort
-    match q.sort.as_deref().unwrap_or("time") {
-        "hostname" => snapshots.sort_by(|a, b| a.hostname.cmp(&b.hostname)),
-        "label" => snapshots.sort_by(|a, b| a.label.cmp(&b.label)),
-        "id" => snapshots.sort_by(|a, b| a.id.cmp(&b.id)),
-        "files" => snapshots.sort_by(|a, b| {
-            a.summary
-                .as_ref()
-                .map_or(0, |s| s.total_files_processed)
-                .cmp(&b.summary.as_ref().map_or(0, |s| s.total_files_processed))
-        }),
-        "dirs" => snapshots.sort_by(|a, b| {
-            a.summary
-                .as_ref()
-                .map_or(0, |s| s.total_dirs_processed)
-                .cmp(&b.summary.as_ref().map_or(0, |s| s.total_dirs_processed))
-        }),
-        "size" => snapshots.sort_by(|a, b| {
-            let sa = a.summary.as_ref().map_or(0, |s| s.total_bytes_processed);
-            let sb = b.summary.as_ref().map_or(0, |s| s.total_bytes_processed);
-            sa.cmp(&sb)
-        }),
-        // default: time
-        _ => snapshots.sort_by(|a, b| a.time.cmp(&b.time)),
-    }
+        if q.order.as_deref().unwrap_or("desc") == "desc" {
+            snapshots.reverse();
+        }
 
-    if q.order.as_deref().unwrap_or("desc") == "desc" {
-        snapshots.reverse();
-    }
-
-    let total = snapshots.len();
-    let limit = q.limit.unwrap_or(25).clamp(1, 250);
-    let offset = q.offset.unwrap_or(0);
-    Ok(Json(SnapshotsResponse {
-        total,
-        items: snapshots.into_iter().skip(offset).take(limit).collect(),
-    }))
+        let total = snapshots.len();
+        let limit = q.limit.unwrap_or(25).clamp(1, 250);
+        let offset = q.offset.unwrap_or(0);
+        Ok(SnapshotsResponse {
+            total,
+            items: snapshots.into_iter().skip(offset).take(limit).collect(),
+        })
+    })
+    .await?;
+    Ok(Json(response))
 }
 
 /// GET /api/snapshots/:id
@@ -108,7 +110,9 @@ pub async fn get_snapshot(
     State(repo): State<Arc<Mutex<AppState>>>,
     Path(id): Path<String>,
 ) -> ApiResult<SnapshotFile> {
-    let repo = repo.lock().await;
-    let snap = repo.get_snapshot_from_str(&id, |_| true)?;
+    let snap = super::run_repo(repo, move |repo| {
+        Ok(repo.get_snapshot_from_str(&id, |_| true)?)
+    })
+    .await?;
     Ok(Json(snap))
 }

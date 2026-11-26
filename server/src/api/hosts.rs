@@ -9,11 +9,11 @@ use crate::{AppState, api::ApiResult};
 ///
 /// Returns a sorted, deduplicated list of hostnames found across all snapshots.
 pub async fn list_hosts(State(repo): State<Arc<Mutex<AppState>>>) -> ApiResult<Vec<String>> {
-    let repo = repo.lock().await;
-    let snapshots = repo.get_matching_snapshots(|_| true)?;
-
-    let hosts: BTreeSet<String> = snapshots.into_iter().map(|sn| sn.hostname).collect();
-    let hosts: Vec<String> = hosts.into_iter().collect();
-
+    let hosts = super::run_repo(repo, |repo| {
+        let snapshots = repo.get_matching_snapshots(|_| true)?;
+        let hosts: BTreeSet<String> = snapshots.into_iter().map(|sn| sn.hostname).collect();
+        Ok(hosts.into_iter().collect())
+    })
+    .await?;
     Ok(Json(hosts))
 }
