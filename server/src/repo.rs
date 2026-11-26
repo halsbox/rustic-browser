@@ -17,6 +17,23 @@ pub fn open_repo(args: &Cli) -> Result<AppState> {
     backend_opts.repository = Some(args.repository.clone());
     backend_opts.repo_hot = args.repository_hot.clone();
 
+    if args.repository.starts_with("opendal:s3") {
+        let bucket = args
+            .s3_bucket
+            .as_deref()
+            .filter(|bucket| !bucket.trim().is_empty())
+            .ok_or_else(|| anyhow!("S3 repository requires RUSTIC_S3_BUCKET"))?;
+        backend_opts.options.insert("bucket".into(), bucket.into());
+        backend_opts
+            .options
+            .insert("root".into(), args.s3_root.clone());
+        if let Some(endpoint) = &args.s3_endpoint {
+            backend_opts
+                .options
+                .insert("endpoint".into(), endpoint.clone());
+        }
+    }
+
     // Build CredentialOptions from the CLI args
     let mut cred_opts = CredentialOptions::default();
     cred_opts.password = args.password.clone();

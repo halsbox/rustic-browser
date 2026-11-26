@@ -33,6 +33,18 @@ pub struct Cli {
     #[arg(long, env = "RUSTIC_REPO_HOT")]
     pub repository_hot: Option<String>,
 
+    /// S3 bucket when using the OpenDAL S3 backend.
+    #[arg(long, env = "RUSTIC_S3_BUCKET")]
+    pub s3_bucket: Option<String>,
+
+    /// Repository root inside the S3 bucket.
+    #[arg(long, env = "RUSTIC_S3_ROOT", default_value = "/")]
+    pub s3_root: String,
+
+    /// Custom S3-compatible endpoint.
+    #[arg(long, env = "RUSTIC_S3_ENDPOINT")]
+    pub s3_endpoint: Option<String>,
+
     /// Repository password (plain text — prefer --password-file)
     #[arg(long, env = "RUSTIC_PASSWORD", hide_env_values = true)]
     pub password: Option<String>,

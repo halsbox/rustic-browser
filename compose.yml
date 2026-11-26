@@ -1,0 +1,14 @@
+services:
+  rustic-browser:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ${LOCAL_REPOSITORY_PATH:-/srv/backups}:/repository:ro
+    networks:
+      - caddy
+
+networks:
+  caddy:
+    external: true
+    name: ${CADDY_NETWORK:-proxy}
